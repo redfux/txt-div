@@ -5,6 +5,22 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.0.0/), Versionier
 
 ---
 
+## [0.12.0] – 2026-12-07
+
+### Changed
+- **Exakter Vergleich bis 20.000 Zeilen per Myers-Diff.** WLC-Konfigurationen mit über 10.000 Zeilen lagen über der bisherigen Schwelle von 8.000 Zeilen und liefen deshalb mit der Näherung, die bei gelöschten und verschobenen Blöcken viel zu viele Unterschiede meldet
+  - Der Zeilenvergleich nutzt jetzt den Myers-Algorithmus (wie `git` und GNU `diff`) in seiner Variante mit linearem Speicher. Die Rechenzeit hängt von der Zahl der Unterschiede ab, nicht von der Dateilänge
+  - Vorstufen: Zeilen werden auf Ganzzahl-IDs abgebildet, gemeinsamer Anfang und gemeinsames Ende werden direkt zugeordnet, Zeilen ohne Gegenstück in der anderen Datei werden vorab ausgeschlossen
+  - Die DP-Matrix für Zeilen und die Konstante `MAX_LCS_CELLS` entfallen; für den Zeichenvergleich innerhalb einer Zeile bleibt die DP-Matrix (`MAX_CHAR_LCS_CELLS`)
+  - Die Hinweisleiste erscheint nur noch, wenn das neue Rechenbudget `MYERS_BUDGET` (≈ 1 s) im Extremfall überschritten wird — weitgehend dieselben Zeilen in völlig durchmischter Reihenfolge
+
+### Notes
+- Anlass und Prüffall: zwei WLC-Konfigurationen mit 10.444 Zeilen (`testdaten/WLC-Konfigs/`). Ergebnis jetzt 47 abweichende Zeilen in 11 Blöcken, identisch mit GNU `diff`, in 20 ms — 0.11.3 meldete auf demselben Paar **2.383**
+- Geprüft gegen GNU `diff`: alle vier Switch-Testpaare und `switch1`/`switch2` liefern exakt dieselbe Zahl abweichender Zeilen. Das 8×48-Paar (9.206 Zeilen) wird jetzt exakt verglichen — vorher 423 statt 84 Blöcke
+- Messwerte nur Vergleich: 9.206 Zeilen 3 ms, 20.000 Zeilen mit 500 Änderungen und gelöschtem/verschobenem Block 17 ms. Im Browser bei 10.400 Zeilen ~1,1 s gesamt, davon ~40 ms Vergleich — der Rest ist Darstellung
+
+---
+
 ## [0.11.3] – 2026-07-30
 
 ### Fixed

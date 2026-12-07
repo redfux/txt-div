@@ -70,16 +70,18 @@ Beim Start folgt die App der System-Einstellung für Hell/Dunkel. Über den Scha
 
 **Maximale Dateigröße:** 5 MB und 20.000 Zeilen. Größere Dateien werden mit einer Meldung abgelehnt, damit der Browser nicht blockiert. Beide Werte gelten je Datei.
 
-**Genauigkeit bei großen Dateien:** Bis etwa 8.000 Zeilen wird der Vergleich exakt berechnet. Darüber schaltet die App auf ein schnelleres Verfahren um und zeigt einen Hinweis. Dieses liefert bei hinzugefügten und geänderten Zeilen dasselbe Ergebnis, kann aber bei gelöschten oder verschobenen Abschnitten mehr Unterschiede anzeigen, als tatsächlich bestehen.
+**Genauigkeit:** Der Vergleich ist über den gesamten Bereich bis 20.000 Zeilen exakt (Myers-Diff, wie bei `git` und GNU `diff`). Die Rechenzeit hängt dabei vor allem von der Zahl der Unterschiede ab, nicht von der Dateilänge. Nur in einem künstlichen Extremfall — fast dieselben Zeilen, aber in völlig durchmischter Reihenfolge — bricht die exakte Suche nach etwa einer Sekunde ab, die App nutzt ein Näherungsverfahren und zeigt einen Hinweis.
 
-Zur Orientierung (gemessene Werte):
+Zur Orientierung (gemessene Werte, Gesamtzeit inkl. Darstellung):
 
-| Umfang | Dauer |
-|---|---|
-| 1.000 Zeilen | ~0,15 s |
-| 4.600 Zeilen (Switch-Config) | ~0,5 s |
-| 8.000 Zeilen | ~0,9 s |
-| 20.000 Zeilen | ~2,3 s |
+| Umfang | Dauer | davon Vergleich |
+|---|---|---|
+| 1.000 Zeilen | ~0,15 s | < 5 ms |
+| 4.600 Zeilen (Switch-Config) | ~0,5 s | ~2 ms |
+| 10.400 Zeilen (WLC-Config) | ~1,1 s | ~40 ms |
+| 20.000 Zeilen | ~2,3 s | ~20 ms |
+
+Der größte Teil der Zeit entfällt auf den Aufbau der Ansicht, nicht auf den Vergleich.
 
 Sehr lange Zeilen wirken stärker als die Dateigröße: 200 Zeilen mit je 2.000 Zeichen brauchen länger als 50.000 kurze Zeilen.
 

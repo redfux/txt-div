@@ -22,26 +22,33 @@ Alle Ressourcen sind inline. Eine Content-Security-Policy (`connect-src 'none'`)
 Die Version steht ausschließlich in der Konstante `APP_VERSION` im Skript; der Footer wird daraus gefüllt. Vorher war sie im Markup hart kodiert und lief bei zwei Releases (0.3.4, 0.3.5) versehentlich hinterher.
 
 ### Diff-Algorithmus: LCS (Longest Common Subsequence)
-- **Zeilenebene:** LCS über die Zeilen-Arrays beider Dateien, liefert die Zuordnung gleicher Zeilen.
-- **Zeichenebene:** Für jede „geänderte" Zeile ein zweiter LCS über die Zeichen, um die exakten Unterschiede hervorzuheben.
-- **Nicht symmetrisch:** Der Tie-Break `dp[i+1][j] >= dp[i][j+1]` bevorzugt bei Gleichstand eine Richtung. `diffLines(B,A)` kann daher anders gruppieren als `diffLines(A,B)` — weshalb Merge-Entscheidungen beim Dateitausch verworfen und nicht per Index übertragen werden.
+- **Zeilenebene:** `lineLcs()` bestimmt die längste gemeinsame Teilfolge der Zeilen per **Myers-Diff** (seit 0.12.0, siehe unten).
+- **Zeichenebene:** Für jede „geänderte" Zeile ein zweiter LCS über die Zeichen (`lcs()`, klassische DP-Matrix), um die exakten Unterschiede hervorzuheben.
+- **Nicht symmetrisch:** Gibt es mehrere gleich lange gemeinsame Teilfolgen, wählt das Verfahren eine davon nach festen Regeln. `diffLines(B,A)` kann daher anders gruppieren als `diffLines(A,B)` — weshalb Merge-Entscheidungen beim Dateitausch verworfen und nicht per Index übertragen werden.
 
-### Grenzen des Verfahrens und Näherung
+### Zeilenvergleich: Myers-Diff
 
-Die exakte DP-Matrix kostet O(m × n) an Speicher und Zeit. Ab `MAX_LCS_CELLS` (64 Mio. Zellen, ≈ 8.000 × 8.000 Zeilen) übernimmt daher die greedy Näherung `fastLcs`.
+Bis 0.11.3 lief auch der Zeilenvergleich über die DP-Matrix: O(m × n) an Zeit und Speicher, ab 64 Mio. Zellen (≈ 8.000 Zeilen) ersetzt durch die greedy Näherung `fastLcs`. WLC-Konfigurationen mit über 10.000 Zeilen fielen damit regelmäßig in die Näherung — und die verliert bei gelöschten und verschobenen Blöcken die Zuordnung.
 
-Messwerte für die exakte Berechnung:
+Der Myers-Algorithmus (wie in `git` und GNU `diff`) braucht O((m+n)·d) Zeit, wobei d die Zahl der Unterschiede ist, und in der verwendeten **linearen Variante** (Middle Snake, Teile-und-herrsche) nur O(m+n) Speicher. Bei zwei ähnlichen Konfigurationen ist d klein — die Rechenzeit hängt praktisch nicht mehr von der Dateilänge ab. Die Teilbereiche werden über einen expliziten Stapel abgearbeitet statt rekursiv, damit tiefe Aufteilungen den Call-Stack nicht sprengen.
 
-| Zeilen | Zellen | Matrix | Zeit (nur LCS) |
+Drei Vorstufen, die das Ergebnis nicht verändern:
+
+1. **Zeilen → Ganzzahlen:** jeder Zeileninhalt bekommt eine ID, verglichen wird per `Int32Array`
+2. **Gemeinsamer Anfang und gemeinsames Ende** werden direkt zugeordnet
+3. **Zeilen ohne Gegenstück** (kommen nur in einer Datei vor) können nie Teil der gemeinsamen Teilfolge sein und werden vorab entfernt, wie bei GNU `diff`. Zwei völlig verschiedene Dateien schrumpfen dadurch auf nichts, statt den ungünstigsten Fall O(n²) auszulösen
+
+Gemessen (Node, nur Vergleich), Ergebnis jeweils identisch mit GNU `diff` bzw. `diff --minimal`:
+
+| Paar | Zeilen | abweichende Zeilen | Zeit |
 |---|---|---|---|
-| 2.000 | 4 Mio. | 8 MB | 37 ms |
-| 4.000 | 16 Mio. | 31 MB | 130 ms |
-| 6.000 | 36 Mio. | 69 MB | 267 ms |
-| 7.988 | 63,8 Mio. | ~122 MB | 390 ms |
+| `switch1` / `switch2` | 4.628 | 356 | 1,7 ms |
+| `sw_8x48` (früher Näherung: 423 statt 84 Blöcke) | 9.206 | 186 | 3,2 ms |
+| synthetisch, 500 Änderungen + gelöschter + verschobener Block | 20.000 | 1.964 | 17 ms |
+| völlig verschiedene Dateien | 20.000 | 40.000 | 16 ms |
+| 4 Zeilentypen, zufällig gemischt (Extremfall) | 20.000 | 13.918 | 2,0 s |
 
-Die Schwelle ist am Hauptanwendungsfall bemessen: Switch- und WLC-Konfigurationen mit einigen tausend Zeilen. Zwei echte Configs mit je 4.628 Zeilen benötigen 21,4 Mio. Zellen — bei der früheren Grenze von 25 Mio. blieben also nur 7 % Reserve.
-
-Der maximale DP-Wert entspricht der Länge der gemeinsamen Teilfolge und bleibt bei 8.000 Zeilen weit unter der `Uint16Array`-Grenze von 65.535.
+**Rechenbudget:** Der verbleibende ungünstige Fall sind weitgehend dieselben Zeilen in völlig durchmischter Reihenfolge — dann ist d riesig. `MYERS_BUDGET` (100 Mio. Diagonalschritte, ≈ 1 s) begrenzt die Suche; danach übernimmt `fastLcs` auf den bereits reduzierten Folgen, und die Hinweisleiste erscheint. Reale Konfigurationspaare bleiben um Größenordnungen darunter.
 
 ### Zeichenvergleich innerhalb einer Zeile
 
@@ -57,7 +64,9 @@ Oberhalb der Grenze wird die Hervorhebung **weggelassen, nicht genähert.** Auf 
 
 Zur Einordnung: Die längste Zeile der Referenz-Switch-Konfigurationen hat 208 Zeichen.
 
-### Verhalten der Näherung
+### Verhalten der Näherung (nur noch Rückfallebene)
+
+Seit 0.12.0 greift `fastLcs` nur noch, wenn das Myers-Budget erschöpft ist. Die folgenden Messungen stammen aus der Zeit, als sie oberhalb von 8.000 Zeilen regulär lief.
 
 `fastLcs` läuft einmal durch A und nimmt jeweils den frühesten noch verfügbaren Treffer in B. Dazu hält es **alle** Positionen je Zeileninhalt vor und bestimmt den ersten Treffer ab dem Suchzeiger per Binärsuche.
 
@@ -72,8 +81,6 @@ Güte der aktuellen Fassung, gemessen an denselben Dateien gegen die exakte Bere
 | verschobener Block | ~50 % |
 
 Sie bleibt also eine Näherung: weil stets der früheste Treffer genommen wird, verliert sie bei Löschungen und Verschiebungen die Synchronisation. Deshalb zeigt die Oberfläche eine Hinweisleiste, sobald sie greift.
-
-Die saubere Lösung wäre ein Myers-Diff (O((m+n)·d) Zeit, O(m+n) Speicher, exakt). Bewusst zurückgestellt, siehe `features.md`.
 
 ### Obergrenzen für Eingabedateien
 
@@ -212,7 +219,8 @@ Die Verschiebung des Theme-Switch-Thumbs ist auf `.theme-toggle` eingeschränkt.
 ## Bekannte Grenzen
 
 - **Kein Dateipfad:** Browser geben ihn nicht heraus. Das `File`-Objekt kennt keinen, `input.value` liefert bewusst `C:\fakepath\<name>`, `webkitRelativePath` ist nur bei Ordner-Auswahl gefüllt. Angezeigt werden daher Größe und Änderungsdatum.
-- **Näherung zwischen 8.000 und 20.000 Zeilen:** In diesem Bereich ist die exakte Matrix nicht mehr tragfähig (bei 20.000 × 20.000 wären es 400 Mio. Zellen und ~800 MB). Die Oberfläche weist darauf hin. Bei Einfügungen und Änderungen liefert die Näherung dort das exakte Ergebnis, bei Löschungen und verschobenen Blöcken etwa die Hälfte des Optimums.
+- **Näherung nur im Extremfall:** Überschreitet der Myers-Diff sein Rechenbudget (weitgehend gleiche Zeilen in völlig durchmischter Reihenfolge), übernimmt `fastLcs`; die Oberfläche weist darauf hin.
+- **DOM ist der Engpass bei großen Dateien:** Bei 10.400 Zeilen entfallen von ~1,1 s nur ~40 ms auf den Vergleich, der Rest auf Seitenaufbau (~0,5 s) und `alignRowHeights` (~0,4 s).
 - **Bedienelemente ohne Tastaturzugang:** Theme-Switch, Modus-Switch, Ergebnis-Aufklappen, Ziehgriff und Minimap sind noch nicht fokussierbar.
 - **Mobil eng:** Bei 375 px Breite bleiben pro Spalte rund 93 px Textbreite. Technisch responsive, praktisch kaum nutzbar.
 - **Abweichung vom Masterprompt:** Google Material Design ist nicht als gestalterische Grundlage verwendet; das Projekt nutzt ein eigenes Farbschema. Ebenso ist das GitHub-Repo öffentlich statt privat — das ist Voraussetzung für GitHub Pages im kostenlosen Plan.

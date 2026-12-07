@@ -26,14 +26,13 @@ Anforderungen und geplante Funktionen für txt-div.
 - Dateiangaben im Auswahlfeld: Dateiname hervorgehoben, dahinter Größe und Änderungsdatum in grauer Schrift. Bei Platzmangel werden zuerst die grauen Angaben gekürzt, der Dateiname bleibt vollständig, solange er ins Feld passt; der volle Text steht im Tooltip
 
 - Obergrenzen für Eingabedateien: **5 MB** und **20.000 Zeilen**; größere Dateien werden mit Meldung abgelehnt
-- Hinweisleiste, wenn oberhalb von ~5.000 × 5.000 Zeilen das Näherungsverfahren für den Vergleich greift
+- **Exakter Vergleich bis 20.000 Zeilen per Myers-Diff** (0.12.0) — ersetzt die DP-Matrix samt Schwelle von 8.000 Zeilen; Hinweisleiste nur noch, wenn das Rechenbudget im Extremfall (stark durchmischte Zeilen) überschritten wird
 
 ## Offen / Ideen
 
 - Zeilenweise Verlinkung zwischen den Spalten (Verbindungslinien bei Unterschieden)
 - Export des Diff-Ergebnisses als HTML oder PDF
 - Einstellbarer Kontext (wie viele gleiche Zeilen um einen Diff herum angezeigt werden)
-- **Myers-Diff statt der Näherung:** würde den exakten Vergleich auch oberhalb von 8.000 Zeilen ermöglichen (O((m+n)·d) Zeit, O(m+n) Speicher statt O(m×n)). Nach dem Heraufsetzen der Schwelle und der Reparatur der Näherung nur noch für einen Randfall relevant: Dateien über 8.000 Zeilen **mit Löschungen oder verschobenen Blöcken**, wo die Näherung etwa die Hälfte des Optimums erreicht. Aufwand: eigene Algorithmus-Implementierung inkl. Pfad-Rekonstruktion, Präfix-/Suffix-Trimming und Testabdeckung; `charDiff` müsste separat bewertet werden, da dort die DP-Matrix oft günstiger ist
 - **Virtuelles Scrollen:** oberhalb von ~20.000 Zeilen ist das DOM der Engpass (11 Knoten je Zeile). Würde tief in `alignRowHeights`, `findRowAt` und den Scroll-Sync eingreifen, da diese auf real existierenden Zeilen aufbauen
 
 ### Nicht umsetzbar

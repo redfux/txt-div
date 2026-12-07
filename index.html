@@ -650,7 +650,7 @@
   // ── Version ───────────────────────────────────────────────────────────────
   // Single source of truth for the version; keep in sync with releases.md.
   // Every other place (footer, future cache busting) derives from this.
-  const APP_VERSION = '0.11.3';
+  const APP_VERSION = '0.12.0';
 
   // ── Theme ─────────────────────────────────────────────────────────────────
   const html = document.documentElement;
@@ -679,18 +679,12 @@
   const MAX_FILE_BYTES = 5 * 1024 * 1024;   // 5 MB
   const MAX_FILE_LINES = 20_000;
 
-  // Above this many DP cells (m × n) the exact LCS is replaced by the greedy
-  // fallback. 64M cells ≈ 8000 × 8000 rows, costing about 122 MB for the
-  // matrix and 750 ms. Sized to cover switch and WLC configurations, which run
-  // to a few thousand lines: a 4600-line pair needs 21M cells, so the previous
-  // 25M left almost no headroom. Whenever the fallback kicks in the UI says so.
-  const MAX_LCS_CELLS = 64_000_000;
-
-  // Separate, far smaller budget for the character-level diff inside a changed
-  // row, because it runs once per changed row. With the row budget above, a
-  // 4000-character line would cost ~55 ms on its own — a 5 MB file of such
-  // lines takes over a minute. 250k cells covers lines up to 500 characters,
-  // which is ample for configuration and source files.
+  // Budget for the character-level diff inside a changed row (DP matrix of
+  // a.length × b.length cells). It runs once per changed row, so it must stay
+  // small: a 4000-character line would cost ~55 ms on its own and a 5 MB file
+  // of such lines over a minute. 250k cells covers lines up to 500
+  // characters, which is ample for configuration and source files.
+  // (The row-level diff uses Myers and needs no such limit, see lineLcs.)
   //
   // Beyond that the highlighting is skipped rather than approximated: single
   // characters recur so heavily that the greedy fallback finds only ~1 % of the
@@ -1134,10 +1128,156 @@
     sa.scrollTop = ratio * sa.scrollHeight;
   });
 
-  // ── LCS ───────────────────────────────────────────────────────────────────
+  // ── Line diff: Myers ──────────────────────────────────────────────────────
+  // Exact LCS of two line arrays, returned as ascending [i, j] pairs. Uses
+  // Myers' O((m+n)·d) algorithm in its linear-space form (middle snake, divide
+  // and conquer), so time grows with the number of differences d rather than
+  // with m × n, and memory stays O(m+n). Two configs of 10,000+ lines with a
+  // few hundred differences take milliseconds instead of needing a 100M-cell
+  // matrix — which is why the former DP and its greedy fallback are gone.
+  //
+  // Three cheap reductions run first, none of which changes the result:
+  //  1. every line is mapped to an integer id, so comparisons are int compares;
+  //  2. the common prefix and suffix are matched directly;
+  //  3. lines occurring in only one file can never be part of the LCS and are
+  //     dropped before the search (as GNU diff does). Two unrelated files thus
+  //     shrink to almost nothing instead of hitting the O(n²) worst case.
+  //
+  // The remaining worst case — the same lines in a thoroughly shuffled order —
+  // is bounded by MYERS_BUDGET; past it the greedy fastLcs takes over and the
+  // UI says so. Real configuration pairs stay far below it.
+  const MYERS_BUDGET = 100_000_000;   // diagonal steps, ≈ 1 s
+
+  function lineLcs(linesA, linesB) {
+    const ids = new Map();
+    const toIds = lines => {
+      const out = new Int32Array(lines.length);
+      for (let i = 0; i < lines.length; i++) {
+        let id = ids.get(lines[i]);
+        if (id === undefined) { id = ids.size; ids.set(lines[i], id); }
+        out[i] = id;
+      }
+      return out;
+    };
+    const a = toIds(linesA), b = toIds(linesB);
+    const m = a.length, n = b.length;
+    const pairs = [];
+
+    // Common prefix and suffix
+    let pre = 0;
+    while (pre < m && pre < n && a[pre] === b[pre]) { pairs.push([pre, pre]); pre++; }
+    let suf = 0;
+    while (suf < m - pre && suf < n - pre && a[m - 1 - suf] === b[n - 1 - suf]) suf++;
+
+    // Drop lines without any counterpart; remember the original positions.
+    const inB = new Uint8Array(ids.size), inA = new Uint8Array(ids.size);
+    for (let j = pre; j < n - suf; j++) inB[b[j]] = 1;
+    for (let i = pre; i < m - suf; i++) inA[a[i]] = 1;
+    const idxA = [], idxB = [];
+    for (let i = pre; i < m - suf; i++) if (inB[a[i]]) idxA.push(i);
+    for (let j = pre; j < n - suf; j++) if (inA[b[j]]) idxB.push(j);
+    const ra = Int32Array.from(idxA, i => a[i]);
+    const rb = Int32Array.from(idxB, j => b[j]);
+
+    const mid = myers(ra, rb);
+    let exact = true;
+    if (mid) {
+      for (const [x, y] of mid) pairs.push([idxA[x], idxB[y]]);
+    } else {
+      // Budget exhausted: greedy matching on the reduced sequences.
+      exact = false;
+      for (const [x, y] of fastLcs(ra, rb)) pairs.push([idxA[x], idxB[y]]);
+    }
+
+    for (let k = suf; k > 0; k--) pairs.push([m - k, n - k]);
+    return { pairs, exact };
+  }
+
+  // Linear-space Myers on two Int32Arrays. Returns ascending [x, y] pairs, or
+  // null once MYERS_BUDGET diagonal steps are spent. Ranges are processed from
+  // an explicit stack, so deep splits cannot overflow the call stack.
+  function myers(a, b) {
+    const out = [];
+    const size = a.length + b.length + 3;
+    const vf = new Int32Array(2 * size + 1);
+    const vb = new Int32Array(2 * size + 1);
+    let work = 0;
+    const stack = [[0, a.length, 0, b.length]];
+
+    while (stack.length) {
+      let [aLo, aHi, bLo, bHi] = stack.pop();
+
+      // Trim the common prefix and suffix of this range.
+      while (aLo < aHi && bLo < bHi && a[aLo] === b[bLo]) { out.push([aLo, bLo]); aLo++; bLo++; }
+      while (aLo < aHi && bLo < bHi && a[aHi - 1] === b[bHi - 1]) { aHi--; bHi--; out.push([aHi, bHi]); }
+      const N = aHi - aLo, M = bHi - bLo;
+      if (N === 0 || M === 0) continue;
+
+      // Middle snake: run forward and backward searches until they overlap.
+      const delta = N - M, odd = (delta & 1) !== 0;
+      const max = (N + M + 1) >> 1;
+      const off = max + 1;
+      vf[off + 1] = 0;
+      vb[off + 1] = 0;
+      let split = null;
+
+      for (let d = 0; d <= max && !split; d++) {
+        work += 2 * d + 2;
+        if (work > MYERS_BUDGET) return null;
+
+        // Forward: vf[k] = furthest x on diagonal k = x - y.
+        for (let k = -d; k <= d; k += 2) {
+          let x = (k === -d || (k !== d && vf[off + k - 1] < vf[off + k + 1]))
+            ? vf[off + k + 1] : vf[off + k - 1] + 1;
+          let y = x - k;
+          const x0 = x, y0 = y;
+          while (x < N && y < M && a[aLo + x] === b[bLo + y]) { x++; y++; }
+          vf[off + k] = x;
+          // Overlap with a backward path on the same diagonal?
+          const c = delta - k;
+          if (odd && c >= -(d - 1) && c <= d - 1 && x + vb[off + c] >= N) {
+            split = [x0, y0, x, y];
+            break;
+          }
+        }
+        if (split) break;
+
+        // Backward: vb[c] = furthest distance from the end on diagonal c.
+        for (let c = -d; c <= d; c += 2) {
+          let x = (c === -d || (c !== d && vb[off + c - 1] < vb[off + c + 1]))
+            ? vb[off + c + 1] : vb[off + c - 1] + 1;
+          let y = x - c;
+          const x0 = x, y0 = y;
+          while (x < N && y < M && a[aHi - 1 - x] === b[bHi - 1 - y]) { x++; y++; }
+          vb[off + c] = x;
+          const k = delta - c;
+          if (!odd && k >= -d && k <= d && x + vf[off + k] >= N) {
+            split = [N - x, M - y, N - x0, M - y0];
+            break;
+          }
+        }
+      }
+
+      if (!split) continue;   // cannot happen for d ≤ max; defensive only
+      // The snake runs from (sx, sy) to (ex, ey) along a diagonal.
+      const [sx, sy, ex, ey] = split;
+      for (let i = 0; i < ex - sx; i++) out.push([aLo + sx + i, bLo + sy + i]);
+      // Guard against a split that would not shrink the problem.
+      if ((sx === 0 && sy === 0 && ex === N && ey === M) ||
+          (ex === sx && ((sx === 0 && sy === 0) || (sx === N && sy === M)))) continue;
+      stack.push([aLo, aLo + sx, bLo, bLo + sy]);
+      stack.push([aLo + ex, aHi, bLo + ey, bHi]);
+    }
+
+    out.sort((p, q) => p[0] - q[0]);
+    return out;
+  }
+
+  // ── Character LCS (DP) ────────────────────────────────────────────────────
+  // Kept for the character diff within one changed row, where both sides are
+  // short (see MAX_CHAR_LCS_CELLS) and the matrix is cheap.
   function lcs(a, b) {
     const m = a.length, n = b.length;
-    if (m * n > MAX_LCS_CELLS) return fastLcs(a, b);
     const dp = Array.from({length: m + 1}, () => new Uint16Array(n + 1));
     for (let i = m - 1; i >= 0; i--)
       for (let j = n - 1; j >= 0; j--)
@@ -1153,8 +1293,9 @@
     return seq;
   }
 
-  // Greedy fallback for inputs too large for the DP matrix. Runs once through a
-  // and always takes the earliest still-available match in b.
+  // Greedy fallback, used only when Myers exceeds MYERS_BUDGET (the same lines
+  // heavily reordered). Runs once through a and always takes the earliest
+  // still-available match in b.
   //
   // It records *every* position of each line and binary-searches the first one
   // at or after the cursor. Keeping only the first position — as an earlier
@@ -1190,9 +1331,12 @@
     return seq;
   }
 
+  // Returns the row operations; `ops.exact` is false when the Myers budget ran
+  // out and the greedy matching was used instead.
   function diffLines(linesA, linesB) {
-    const common = lcs(linesA, linesB);
+    const { pairs: common, exact } = lineLcs(linesA, linesB);
     const ops = [];
+    ops.exact = exact;
     let ia = 0, ib = 0, ci = 0;
     while (ci < common.length || ia < linesA.length || ib < linesB.length) {
       const ca = ci < common.length ? common[ci][0] : linesA.length;
@@ -1459,23 +1603,23 @@
     const linesA = textA.split('\n');
     const linesB = textB.split('\n');
 
-    // Say so when the exact LCS is out of reach. Without this note a result of
-    // "everything changed" looks like a defect rather than a known limitation.
+    const ops = diffLines(linesA, linesB);
+    allOps = ops;
+
+    // Say so when the exact comparison was out of reach. Without this note a
+    // result of "everything changed" looks like a defect rather than a known
+    // limitation. Only the same lines in a heavily shuffled order get here.
     const notice = document.getElementById('notice');
-    if (linesA.length * linesB.length > MAX_LCS_CELLS) {
+    if (!ops.exact) {
       notice.textContent =
-        `Diese Dateien sind groß (${linesA.length.toLocaleString('de-DE')} und ` +
-        `${linesB.length.toLocaleString('de-DE')} Zeilen). Der Vergleich läuft deshalb mit ` +
-        `einem schnelleren, weniger genauen Verfahren: Hinzugefügte und geänderte Zeilen ` +
-        `erkennt es zuverlässig. Wurden dagegen Zeilen gelöscht oder Abschnitte verschoben, ` +
-        `kann es mehr Unterschiede anzeigen, als wirklich vorhanden sind.`;
+        `Diese Dateien enthalten weitgehend dieselben Zeilen, aber in stark veränderter ` +
+        `Reihenfolge. Der exakte Vergleich wäre zu aufwendig, daher läuft er mit einem ` +
+        `schnelleren, weniger genauen Verfahren — es kann mehr Unterschiede anzeigen, ` +
+        `als wirklich vorhanden sind.`;
       notice.hidden = false;
     } else {
       notice.hidden = true;
     }
-
-    const ops = diffLines(linesA, linesB);
-    allOps = ops;
 
     let numA = 0, numB = 0;
     const stats     = {added: 0, removed: 0, changed: 0};
