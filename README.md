@@ -41,6 +41,14 @@ Die Dateien werden nebeneinander angezeigt, Unterschiede sind farblich hervorgeh
 - Die **Minimap** am rechten Rand zeigt alle Unterschiede im Dokument; ein Klick springt zur entsprechenden Stelle
 - Beide Spalten und das Merge-Ergebnis scrollen synchron
 
+## Unveränderte Zeilen einklappen
+
+Bei langen Konfigurationen mit wenigen Unterschieden werden unveränderte Abschnitte standardmäßig zu einer schraffierten Leiste zusammengefasst, z. B. „⋯ 7.370 unveränderte Zeilen (800–8.169)“ – mit den Zeilennummern der jeweiligen Datei. Um jeden Unterschied bleiben 3 unveränderte Zeilen als Kontext stehen, Abschnitte unter 8 Zeilen bleiben offen.
+
+- Ein Klick auf die Leiste (oder **Enter**, wenn sie fokussiert ist) klappt diesen Abschnitt auf
+- Der Schalter **Unveränderte Zeilen: Alle / Eingeklappt** in der Werkzeugleiste blendet alles ein bzw. klappt wieder alles ein
+- Merge-Auswahl, Navigation und Export sind davon unabhängig: Das Merge-Ergebnis enthält immer alle Zeilen
+
 ## Änderungen zusammenführen (Merge)
 
 Grundlage des Ergebnisses ist immer **Datei A**. Pro Unterschied entscheidet man, welche Version gilt:

@@ -5,6 +5,25 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.0.0/), Versionier
 
 ---
 
+## [0.13.0] – 2026-12-07
+
+### Added
+- **Unveränderte Abschnitte einklappen.** Bei Konfigurationen mit 10.000 Zeilen und wenigen Dutzend Unterschieden bestand die Ansicht fast nur aus unveränderten Zeilen. Diese werden jetzt standardmäßig zu einer Leiste zusammengefasst, z. B. „⋯ 7.370 unveränderte Zeilen (800–8.169)“, mit den Zeilennummern der jeweiligen Datei
+  - Um jeden Unterschied bleiben 3 Zeilen Kontext stehen; Abschnitte unter 8 Zeilen bleiben offen
+  - Klick auf die Leiste oder **Enter** klappt den Abschnitt auf; die Leiste bleibt dabei auf dem Bildschirm stehen, der Inhalt öffnet sich darunter
+  - Schalter **Unveränderte Zeilen: Alle / Eingeklappt** in der Werkzeugleiste
+  - Die Leisten sind per Tastatur fokussierbar
+
+### Changed
+- **Minimap pixelbasiert:** Segmente sitzen an der tatsächlichen Position ihrer Zeile statt am Zeilenindex. Sonst würden sie bei eingeklappten Abschnitten nicht mehr zur Viewport-Markierung passen. Sie werden bei jeder Höhenänderung neu aufgebaut
+- Die Minimap wird vor dem Höhenausgleich eingeblendet, sodass die Zeilenumbrüche nur einmal gemessen werden
+
+### Notes
+- WLC-Referenz (10.462 Zeilen, 11 Unterschiede): sichtbar 118 Zeilen, Vergleich gesamt **0,2 s statt 0,74 s**. Beide Spalten bleiben zeilengenau ausgerichtet (0 Abweichungen), auch nach Aufklappen, Alle einblenden (0,7 s) und erneutem Einklappen (0,1 s)
+- Merge-Ergebnis und Export enthalten unverändert alle Zeilen. Scrollt man im Ergebnis durch einen eingeklappten Bereich, bleiben die Diff-Spalten an dessen Leiste stehen
+
+---
+
 ## [0.12.0] – 2026-12-07
 
 ### Changed

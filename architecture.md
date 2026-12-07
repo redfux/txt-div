@@ -176,6 +176,18 @@ Beim Moduswechsel bleibt die Position erhalten: gewählt wird das Ziel, das die 
 
 Der Rahmen um das Ziel entsteht über `inset`-Schatten pro Kante (`nav-first` / `nav-mid` / `nav-last` / `nav-single`). Ein `outline` würde jede Zeile einzeln einkästeln statt einen durchgehenden Rahmen zu ziehen.
 
+## Einklappen unveränderter Abschnitte
+
+`computeFolds()` sucht Läufe gleicher Zeilen und lässt zu jedem Unterschied `FOLD_CONTEXT` (3) Zeilen stehen, am Dateianfang und -ende keinen Kontext. Läufe unter `FOLD_MIN` (8) bleiben offen.
+
+**Zeilen bleiben im DOM.** Eingeklappte Zeilen bekommen nur `.folded` (`display: none`); die erste Zeile eines Abschnitts wird zur Leiste (`.fold-head`), ihre Zellen werden ausgeblendet, die Beschriftung kommt per `::before` aus `data-fold`. Damit gilt weiterhin überall *Zeilenindex = op-Index* — Navigation, Merge-Pfeile, `updateMergeHighlights` und das Merge-Ergebnis brauchen keine Anpassung. Der Neuaufbau per `innerHTML` (~0,5 s bei 10.000 Zeilen) bleibt; das Einsparen liegt im Layout: bei der WLC-Referenz sind von 10.462 Zeilen 118 sichtbar, der Vergleich dauert gesamt 0,2 s statt 0,74 s.
+
+**Geometrie läuft über `foldHead`.** Eine versteckte Zeile hat `offsetTop` 0 und würde die Binärsuche in `findRowAt` zerstören. `foldHead[i]` liefert den sichtbaren Stellvertreter jeder Zeile (die Leiste bzw. die Zeile selbst); `findRowAt(container, y, foldHead)` misst über ihn und gibt ihn zurück. `syncResultToDiff` setzt die Diff-Spalten bei einer eingeklappten Zielzeile auf die Leiste.
+
+**Höhenausgleich:** `alignRowHeights` überspringt Zeilen mit Höhe 0, damit sie beim Aufklappen ihre natürliche Höhe haben. Nach jeder Änderung läuft `relayoutFolds(anchorOp, offset)`: Folds anwenden, ausgleichen, Minimap neu, und die Ankerzeile an dieselbe Bildschirmposition zurück — beim Klick auf eine Leiste bleibt sie stehen und der Inhalt öffnet sich darunter.
+
+**Minimap pixelbasiert.** Mit eingeklappten Abschnitten passen op-Index und Pixelposition nicht mehr zusammen, Viewport-Markierung und Klick arbeiten aber in Pixeln. Die Segmente sitzen daher bei `row.offsetTop / scrollHeight` (in Prozent) und werden bei jeder Höhenänderung neu gebaut — Einklappen, Aufklappen und Breitenänderung (`scheduleAlign`). Erst alle Positionen lesen, dann gebündelt einfügen, damit es bei einem Layout-Durchlauf bleibt.
+
 ## DOM-Struktur (nach dem Vergleich)
 
 ```
@@ -184,7 +196,7 @@ Der Rahmen um das Ziel entsteht über `inset`-Schatten pro Kante (`nav-first` / 
     .diff-pane                    (Spalte A)
       .pane-header
       .pane-content               (scrollbar, id="scrollA", position: relative)
-        .line[.added|.removed|.changed|.empty][.current-diff .nav-*][.chosen]
+        .line[.added|.removed|.changed|.empty][.current-diff .nav-*][.chosen][.folded|.fold-head]
           .line-num
           .line-text
           .merge-cell             → button.merge-btn (→)

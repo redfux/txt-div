@@ -415,6 +415,40 @@
       outline-offset: -1px;
     }
 
+    /* ── Folded unchanged stretches ──────────────────────────────────────────
+       Folded rows stay in the DOM (row index = op index everywhere) and are
+       only hidden. The first row of a stretch becomes the bar standing in for
+       it; its own cells are hidden and the label comes from data-fold, which
+       carries the line numbers of the respective pane. */
+    .line.folded { display: none; }
+
+    .line.fold-head {
+      cursor: pointer;
+      background: var(--bg3);
+    }
+
+    .line.fold-head > * { display: none; }
+
+    .line.fold-head::before {
+      content: attr(data-fold);
+      flex: 1; min-width: 0;
+      padding: 0 12px;
+      background: repeating-linear-gradient(
+        -45deg,
+        rgba(128,128,160,.12) 0 6px,
+        rgba(128,128,160,.04) 6px 12px);
+      color: var(--text-dim);
+      font-family: system-ui, sans-serif;
+      font-size: 0.74rem; font-style: italic;
+      line-height: 1.6em;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+
+    .line.fold-head:hover::before,
+    .line.fold-head:focus-visible::before { color: var(--text); }
+
+    .line.fold-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
     /* ── Result area ─────────────────────────────────────────────────────── */
     .result-area {
       flex-shrink: 0; border-top: 2px solid var(--border);
@@ -598,6 +632,12 @@
     <div class="toggle-track"><div class="toggle-thumb"></div></div>
     <span class="mode-opt" id="modeOptBlock">Blockweise</span>
   </label>
+  <label class="mode-toggle" id="foldToggle" title="Unveränderte Abschnitte ein- oder ausklappen">
+    <span>Unveränderte Zeilen:</span>
+    <span class="mode-opt" id="foldOptShow">Alle</span>
+    <div class="toggle-track"><div class="toggle-thumb"></div></div>
+    <span class="mode-opt" id="foldOptFold">Eingeklappt</span>
+  </label>
   <div class="legend">
     <div class="legend-item"><div class="legend-dot dot-added"></div> Hinzugefügt</div>
     <div class="legend-item"><div class="legend-dot dot-changed"></div> Geändert</div>
@@ -650,7 +690,7 @@
   // ── Version ───────────────────────────────────────────────────────────────
   // Single source of truth for the version; keep in sync with releases.md.
   // Every other place (footer, future cache busting) derives from this.
-  const APP_VERSION = '0.12.0';
+  const APP_VERSION = '0.13.0';
 
   // ── Theme ─────────────────────────────────────────────────────────────────
   const html = document.documentElement;
@@ -923,6 +963,128 @@
     }
   });
 
+  // ── Folding unchanged stretches ───────────────────────────────────────────
+  // Long configs differ in a few dozen places across thousands of lines. Runs
+  // of unchanged rows are therefore folded into a single bar, keeping
+  // FOLD_CONTEXT rows visible around every difference (as diff -u does).
+  // Folded rows remain in the DOM and are only hidden, so row index = op index
+  // holds everywhere — navigation, merge arrows and the result are untouched.
+  // What changes is geometry: hidden rows have no offsetTop of their own, so
+  // anything that maps a row to a pixel position goes through foldHead.
+  const FOLD_CONTEXT = 3;   // unchanged rows kept around each difference
+  const FOLD_MIN     = 8;   // shorter stretches stay open — a bar saves nothing
+  let foldEnabled = true;
+  let folds       = [];     // {start, end, open}: op range [start, end)
+  let foldHead    = null;   // Int32Array: op index → row shown in its place
+  let lineNoA = [], lineNoB = [];   // op index → line number in A / B
+
+  const foldToggle  = document.getElementById('foldToggle');
+  const foldOptShow = document.getElementById('foldOptShow');
+  const foldOptFold = document.getElementById('foldOptFold');
+
+  function applyFoldUI() {
+    foldToggle.classList.toggle('on', foldEnabled);
+    foldOptShow.classList.toggle('active', !foldEnabled);
+    foldOptFold.classList.toggle('active', foldEnabled);
+  }
+
+  applyFoldUI();
+
+  function computeFolds(ops) {
+    const out = [];
+    const n = ops.length;
+    let i = 0;
+    while (i < n) {
+      if (ops[i].type !== 'equal') { i++; continue; }
+      let j = i;
+      while (j < n && ops[j].type === 'equal') j++;
+      // Context only towards a neighbouring difference, not at the file edges.
+      const start = i + (i > 0 ? FOLD_CONTEXT : 0);
+      const end   = j - (j < n ? FOLD_CONTEXT : 0);
+      if (end - start >= FOLD_MIN) out.push({ start, end, open: false });
+      i = j;
+    }
+    return out;
+  }
+
+  // Marks the rows of every closed fold in both panes and rebuilds foldHead.
+  function applyFolds() {
+    const sa = document.getElementById('scrollA');
+    const sb = document.getElementById('scrollB');
+    if (!sa || !sb) return;
+    const n = allOps.length;
+    foldHead = new Int32Array(n);
+    for (let i = 0; i < n; i++) foldHead[i] = i;
+
+    for (const pane of [sa, sb]) {
+      pane.querySelectorAll('.folded').forEach(r => r.classList.remove('folded'));
+      pane.querySelectorAll('.fold-head').forEach(r => {
+        r.classList.remove('fold-head');
+        for (const a of ['data-fold', 'data-fold-idx', 'tabindex', 'role', 'title'])
+          r.removeAttribute(a);
+      });
+    }
+    if (!foldEnabled) return;
+
+    const fmt = v => v.toLocaleString('de-DE');
+    folds.forEach((f, k) => {
+      if (f.open) return;
+      const count = f.end - f.start;
+      [[sa, lineNoA], [sb, lineNoB]].forEach(([pane, nums]) => {
+        const head = pane.children[f.start];
+        head.classList.add('fold-head');
+        head.dataset.fold = `⋯  ${fmt(count)} unveränderte Zeilen ` +
+          `(${fmt(nums[f.start])}–${fmt(nums[f.end - 1])})`;
+        head.dataset.foldIdx = k;
+        head.tabIndex = 0;
+        head.setAttribute('role', 'button');
+        head.title = 'Klicken zum Aufklappen';
+        for (let i = f.start + 1; i < f.end; i++) pane.children[i].classList.add('folded');
+      });
+      for (let i = f.start; i < f.end; i++) foldHead[i] = f.start;
+    });
+  }
+
+  // Re-measures after folds changed and keeps `anchorOp` where it was on
+  // screen: `offset` is its distance from the top of the viewport.
+  function relayoutFolds(anchorOp, offset) {
+    applyFolds();
+    alignRowHeights();
+    buildMinimap();
+    const sa = document.getElementById('scrollA');
+    const sb = document.getElementById('scrollB');
+    if (!sa) return;
+    const vis = foldHead[anchorOp];
+    const row = sa.children[vis];
+    const target = row ? Math.max(0, row.offsetTop + (vis === anchorOp ? offset : 0)) : 0;
+    claimScroll('nav');
+    sa.scrollTop = target;
+    sb.scrollTop = target;
+    updateMinimapViewport();
+    syncDiffToResult(sa);
+  }
+
+  function openFold(k) {
+    const f = folds[k];
+    const sa = document.getElementById('scrollA');
+    if (!f || f.open || !sa) return;
+    // The bar stays put on screen; the unfolded rows open up below it.
+    const offset = sa.scrollTop - sa.children[f.start].offsetTop;
+    f.open = true;
+    relayoutFolds(f.start, offset);
+  }
+
+  foldToggle.addEventListener('click', () => {
+    foldEnabled = !foldEnabled;
+    applyFoldUI();
+    const sa = document.getElementById('scrollA');
+    if (!sa || !foldHead) return;
+    // Switching on folds everything again, including stretches opened by hand.
+    if (foldEnabled) folds.forEach(f => { f.open = false; });
+    const top = findRowAt(sa, sa.scrollTop, foldHead);
+    relayoutFolds(top, sa.scrollTop - sa.children[top].offsetTop);
+  });
+
   // Builds the navigation targets for the current selection mode. `anchor` is
   // an op index whose target becomes the current one afterwards.
   function buildNavList(anchor) {
@@ -1013,7 +1175,10 @@
       heights[i] = Math.max(rowsA[i].offsetHeight, rowsB[i].offsetHeight);
     }
     // … and only write afterwards (keeps it at 2 reflows instead of 2n).
+    // Folded rows measure 0 and keep their natural height, so they come back
+    // right when unfolded (which realigns anyway).
     for (let i = 0; i < n; i++) {
+      if (!heights[i]) continue;
       rowsA[i].style.height = heights[i] + 'px';
       rowsB[i].style.height = heights[i] + 'px';
     }
@@ -1027,6 +1192,7 @@
     requestAnimationFrame(() => {
       alignPending = false;
       alignRowHeights();
+      buildMinimap();   // new wrap points shift the pixel positions
       const sa = document.getElementById('scrollA');
       if (sa) { claimScroll('nav'); syncDiffToResult(sa); }
       updateMinimapViewport();
@@ -1039,23 +1205,27 @@
     return ra && ra.classList.contains('open');
   }
 
-  // Index of the row sitting at the top for scroll position y (binary search)
-  function findRowAt(container, y) {
+  // Index of the row sitting at the top for scroll position y (binary search).
+  // With `heads` (foldHead) hidden rows are measured through the bar standing
+  // in for them — a hidden row reports offsetTop 0, which would break the
+  // ordering — and the visible row is returned.
+  function findRowAt(container, y, heads) {
     const rows = container.children;
     if (!rows.length) return 0;
+    const at = k => heads ? heads[k] : k;
     let lo = 0, hi = rows.length - 1, best = 0;
     while (lo <= hi) {
       const mid = (lo + hi) >> 1;
-      if (rows[mid].offsetTop <= y) { best = mid; lo = mid + 1; }
+      if (rows[at(mid)].offsetTop <= y) { best = mid; lo = mid + 1; }
       else hi = mid - 1;
     }
-    return best;
+    return at(best);
   }
 
   function syncDiffToResult(source) {
     const rc = document.getElementById('resultContent');
     if (!rc || !resultOpen() || !rc.children.length) return;
-    const i      = findRowAt(source, source.scrollTop);
+    const i      = findRowAt(source, source.scrollTop, foldHead);
     const offset = source.scrollTop - source.children[i].offsetTop;
     const target = rc.children[Math.min(rc.children.length - 1, opToLine[i] ?? 0)];
     if (target) rc.scrollTop = Math.max(0, target.offsetTop + offset);
@@ -1067,9 +1237,13 @@
     if (!sa || !rc.children.length) return;
     const li     = findRowAt(rc, rc.scrollTop);
     const offset = rc.scrollTop - rc.children[li].offsetTop;
-    const rowA   = sa.children[Math.min(sa.children.length - 1, lineToOp[li] ?? 0)];
+    // A folded row is represented by its bar; the diff panes rest there while
+    // the result scrolls through the unchanged stretch.
+    const op     = Math.min(sa.children.length - 1, lineToOp[li] ?? 0);
+    const vis    = foldHead ? foldHead[op] : op;
+    const rowA   = sa.children[vis];
     if (!rowA) return;
-    const target = Math.max(0, rowA.offsetTop + offset);
+    const target = Math.max(0, rowA.offsetTop + (vis === op ? offset : 0));
     sa.scrollTop = target;
     sb.scrollTop = target;
     updateMinimapViewport();
@@ -1080,31 +1254,39 @@
   const minimapTrack = document.getElementById('minimapTrack');
   const minimapVP    = document.getElementById('minimapViewport');
 
-  // Positions are set in percent, not pixels: the strip is built while the
-  // merge area is still hidden, and revealing it shortens the strip right
-  // afterwards. Pixel offsets computed against the taller strip would then sit
-  // too low — the last marker ended up past the bottom edge, painting diffs
-  // into a region that has none. Percentages follow any later resize for free.
+  // Segments sit at the pixel position of their row within the scrolled
+  // content, expressed as a percentage of its height. Pixel-based because
+  // folding makes row index and position diverge: the viewport marker and a
+  // click on the strip both work in pixels, so the segments have to as well.
   //
-  // The height stays in pixels: one row of a 4600-line file is 0.02 % of the
-  // strip, far below one pixel, so a floor of 2px is what makes a single diff
-  // visible at all. Adjacent diffs therefore merge into a block, which is the
-  // intended reading of an overview.
-  function buildMinimap(ops, totalRows) {
+  // Percentages, not pixels, for the strip itself: the strip is built while
+  // the merge area is still hidden, and revealing it shortens the strip right
+  // afterwards. Percentages follow any later resize for free.
+  //
+  // The CSS min-height of 2px keeps a single diff visible — one row of a
+  // 10,000-line file is far below one pixel. Adjacent diffs therefore merge
+  // into a block, which is the intended reading of an overview.
+  //
+  // Must be rebuilt whenever the content height changes: folding, unfolding,
+  // a width change that moves wrap points.
+  function buildMinimap() {
     minimapTrack.innerHTML = '';
-    if (!totalRows) return;
-    // clientHeight is read once, outside the loop: reading it after each
-    // insertion forces a reflow per segment. With ~3000 segments that alone
-    // took 65 seconds.
-    const segH = Math.max(2, minimapEl.clientHeight / totalRows);
-    // Collect in a fragment so the segments land in the document in one go.
+    const sa = document.getElementById('scrollA');
+    if (!sa || !allOps.length) return;
+    // Layout is only read here, never written between reads — one layout pass
+    // for all segments. (Interleaving reads with insertions forced a reflow
+    // per segment once: 65 seconds for ~3000 segments.)
+    const total = sa.scrollHeight;
+    if (!total) return;
     const frag = document.createDocumentFragment();
-    ops.forEach((op, i) => {
+    allOps.forEach((op, i) => {
       if (op.type === 'equal') return;
+      const row = sa.children[i];
+      if (!row) return;
       const seg = document.createElement('div');
       seg.className = `minimap-seg ${op.type}`;
-      seg.style.top    = `${(i / totalRows) * 100}%`;
-      seg.style.height = `${segH}px`;
+      seg.style.top    = `${(row.offsetTop / total) * 100}%`;
+      seg.style.height = `${(row.offsetHeight / total) * 100}%`;
       frag.appendChild(seg);
     });
     minimapTrack.appendChild(frag);
@@ -1622,6 +1804,8 @@
     }
 
     let numA = 0, numB = 0;
+    lineNoA = new Array(ops.length);
+    lineNoB = new Array(ops.length);
     const stats     = {added: 0, removed: 0, changed: 0};
     const leftRows  = [];
     const rightRows = [];
@@ -1656,6 +1840,7 @@
 
       if (op.type === 'equal') {
         numA++; numB++;
+        lineNoA[i] = numA; lineNoB[i] = numB;   // shown on fold bars
         const t = escHtml(op.textA);
         leftRows.push (`<div class="line"><span class="line-num">${numA}</span><span class="line-text">${t}</span>${emptyCell}</div>`);
         rightRows.push(`<div class="line"><span class="line-num">${numB}</span>${emptyCell}<span class="line-text">${t}</span></div>`);
@@ -1695,7 +1880,14 @@
     const sa = document.getElementById('scrollA');
     const sb = document.getElementById('scrollB');
 
-    // Equalise heights before anything reads offsetTop.
+    // The strip takes 20px of width; show it before measuring so the wrap
+    // points measured below are the final ones.
+    minimapEl.style.display = 'block';
+
+    // Fold unchanged stretches, then equalise heights — both before anything
+    // reads offsetTop.
+    folds = computeFolds(ops);
+    applyFolds();
     alignRowHeights();
 
     // Only the width shifts the wrap points. Height changes — such as while
@@ -1732,16 +1924,27 @@
     });
 
     // Arrows sit in both panes, so listen on both.
+    // The same goes for the fold bars, which also open by keyboard.
     const onMergeClick = e => {
+      const bar = e.target.closest('.fold-head');
+      if (bar) { openFold(parseInt(bar.dataset.foldIdx)); return; }
       const mbtn = e.target.closest('.merge-btn');
       if (!mbtn) return;
       setChoice(parseInt(mbtn.dataset.op), mbtn.dataset.choice);
     };
-    sa.addEventListener('click', onMergeClick);
-    sb.addEventListener('click', onMergeClick);
+    const onFoldKey = e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const bar = e.target.closest('.fold-head');
+      if (!bar) return;
+      e.preventDefault();
+      openFold(parseInt(bar.dataset.foldIdx));
+    };
+    for (const pane of [sa, sb]) {
+      pane.addEventListener('click', onMergeClick);
+      pane.addEventListener('keydown', onFoldKey);
+    }
 
-    minimapEl.style.display = 'block';
-    buildMinimap(ops, ops.length);
+    buildMinimap();
     updateMinimapViewport();
     sa.addEventListener('scroll', updateMinimapViewport);
 

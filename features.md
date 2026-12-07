@@ -26,13 +26,15 @@ Anforderungen und geplante Funktionen für txt-div.
 - Dateiangaben im Auswahlfeld: Dateiname hervorgehoben, dahinter Größe und Änderungsdatum in grauer Schrift. Bei Platzmangel werden zuerst die grauen Angaben gekürzt, der Dateiname bleibt vollständig, solange er ins Feld passt; der volle Text steht im Tooltip
 
 - Obergrenzen für Eingabedateien: **5 MB** und **20.000 Zeilen**; größere Dateien werden mit Meldung abgelehnt
+- **Unveränderte Abschnitte einklappen** (0.13.0): Leiste mit Anzahl und Zeilenbereich, 3 Zeilen Kontext, Klick/Enter klappt auf, Schalter „Alle / Eingeklappt“ in der Werkzeugleiste, standardmäßig eingeklappt
 - **Exakter Vergleich bis 20.000 Zeilen per Myers-Diff** (0.12.0) — ersetzt die DP-Matrix samt Schwelle von 8.000 Zeilen; Hinweisleiste nur noch, wenn das Rechenbudget im Extremfall (stark durchmischte Zeilen) überschritten wird
 
 ## Offen / Ideen
 
 - Zeilenweise Verlinkung zwischen den Spalten (Verbindungslinien bei Unterschieden)
 - Export des Diff-Ergebnisses als HTML oder PDF
-- Einstellbarer Kontext (wie viele gleiche Zeilen um einen Diff herum angezeigt werden)
+- Einstellbarer Kontext: derzeit fest 3 Zeilen um jeden Unterschied (`FOLD_CONTEXT`); eine Auswahl in der Oberfläche wäre ein kleiner Schritt
+- Merge-Ergebnis ebenfalls einklappen: aktuell zeigt es immer alle Zeilen, beim Scrollen durch einen eingeklappten Bereich bleiben die Diff-Spalten an der Leiste stehen
 - **Virtuelles Scrollen:** oberhalb von ~20.000 Zeilen ist das DOM der Engpass (11 Knoten je Zeile). Würde tief in `alignRowHeights`, `findRowAt` und den Scroll-Sync eingreifen, da diese auf real existierenden Zeilen aufbauen
 
 ### Nicht umsetzbar
